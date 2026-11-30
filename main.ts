@@ -1,165 +1,86 @@
-// main.ts — make.fun entry for "The Funniest Gym Excuse"
-// (competition slug: u-ronigrv-the-funniest-gym-excuse-59c7324c)
-//
-// What this program does
-// ----------------------
-// It writes exactly one funny line to /output/entry.txt and nothing else.
-// The competition is a program/v1 bounty: the grader runs this file on
-// Node 22, then a sealed gate scorer checks the artifact, and only a
-// valid artifact goes before the head-to-head comedy judge.
-//
-// The gate (from RULES.txt / competition.yaml)
-// --------------------------------------------
-//   * /output/entry.txt is UTF-8 text
-//   * its length is between 1 and 200 characters (inclusive)
-//   * it is not only whitespace
-//
-// The judge (from RULES.txt, in order of importance)
-// ---------------------------------------------------
-//   1. Plainly a one-line excuse for skipping the gym today.
-//   2. Gets the bigger laugh, with a turn the reader does not see
-//      coming and a payoff that lands on the last few words.
-//   3. Sounds like something a real person would actually say to
-//      get out of a workout, grounded in a recognisable reason.
-//   4. Earns its laugh from one specific, vivid detail rather than
-//      a vague claim or a joke anyone could have written.
-//   5. Fits in one breath, every word doing work, nothing padded.
-//
-// Design notes
-// ------------
-//   * No dependencies: only Node's built-in fs module is used.
-//   * The joke lives in a single constant, ENTRY_LINE, so the text the
-//     judge reads is exactly the text written below — no templating,
-//     no randomness, no environment lookups, no network access.
-//   * Every gate rule gets its own small validation function, and each
-//     one is run before anything touches the disk.
-//   * The file is written with NO trailing newline, so the byte count
-//     of the artifact is exactly the line itself.
-//   * After writing, the program re-reads the file and verifies it
-//     byte-for-byte against the constant; any mismatch throws, so a
-//     bad artifact can never slip through silently.
+/**
+ * The Funniest Gym Excuse — one-line joke entry.
+ *
+ * Writes a single funny gym excuse to /output/entry.txt and nothing else.
+ *
+ * The joke is a plain constant: no randomness, no network, no user input,
+ * so every run produces byte-identical output. Only Node's built-in `fs`
+ * module is used — no third-party dependencies, so the entry runs on any
+ * stock Node 22+ install. The output file must contain exactly the joke:
+ * no trailing newline, no extra whitespace, no header.
+ *
+ * Safety net: the joke is validated before writing (non-empty, within the
+ * length cap, a single line, not only whitespace), and after writing the
+ * file is read back and compared byte-for-byte. Any problem throws
+ * instead of silently shipping a broken entry.
+ */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
-// ---------------------------------------------------------------------------
-// The entry line
-// ---------------------------------------------------------------------------
-//
-// One joke, one line, written to land on a cold read: a relatable
-// pre-workout mishap, a concrete domestic detour, and the payoff on
-// the last few words — the sink, not the speaker, ends up with abs.
-// Revised to cut every slack word ("twenty minutes", "whole",
-// "honestly") so the turn hits faster and the punchline lands last.
-// It is kept well under the 200-character gate limit so there is
-// margin to spare.
-
-const ENTRY_LINE =
+// The one and only line this program produces. The joke flips the usual
+// "I skipped the gym" premise: the narrator did not skip the workout,
+// the pre-workout just redirected all that energy into housework, and
+// the punchline keeps it in gym language — the sink has better abs.
+const EXCUSE: string =
   "My pre-workout kicked in early, so I deep-cleaned the kitchen instead — burned 400 calories, and my sink now has better abs than I do.";
 
-// ---------------------------------------------------------------------------
-// Gate rule 1: the text must not be empty
-// ---------------------------------------------------------------------------
-
-function checkNotEmpty(text: string): void {
-  if (text.length === 0) {
-    throw new Error("gate: entry text is empty");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Gate rule 2: the text must be at most 200 characters
-// ---------------------------------------------------------------------------
-//
-// Length is counted in Unicode code points via the spread iterator,
-// so an astral character (a surrogate pair in UTF-16) counts once,
-// the same way a reader — and the gate — sees it.
-
-function codePointLength(text: string): number {
-  return [...text].length;
-}
-
-function checkWithinLimit(text: string): void {
-  const count = codePointLength(text);
-  if (count > 200) {
-    throw new Error(`gate: entry text is ${count} characters, over the 200 limit`);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Gate rule 3: the text must not be only whitespace
-// ---------------------------------------------------------------------------
-
-function checkNotOnlyWhitespace(text: string): void {
-  if (text.trim().length === 0) {
-    throw new Error("gate: entry text is only whitespace");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Shape rule: the entry is a single line
-// ---------------------------------------------------------------------------
-//
-// The bounty asks for exactly one line, so any carriage return or line
-// feed inside the constant is a bug in this file, not a style choice.
-
-function checkSingleLine(text: string): void {
-  if (text.includes("\n") || text.includes("\r")) {
-    throw new Error("shape: entry text must be a single line");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Validation: run every rule, in gate order
-// ---------------------------------------------------------------------------
-
-function validateEntry(text: string): void {
-  checkNotEmpty(text);
-  checkWithinLimit(text);
-  checkNotOnlyWhitespace(text);
-  checkSingleLine(text);
-}
-
-// ---------------------------------------------------------------------------
-// Writing the artifact
-// ---------------------------------------------------------------------------
-
-const OUTPUT_DIR = "/output";
+// Where the finished entry belongs. The harness reads exactly this path.
 const OUTPUT_PATH = "/output/entry.txt";
 
-function writeEntry(text: string): void {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  // No trailing newline is appended: writeFileSync writes the string
-  // exactly as given, and the constant ends with its final period.
-  writeFileSync(OUTPUT_PATH, text, { encoding: "utf8" });
-}
+/** Longest line the competition accepts. */
+const MAX_LINE_LENGTH = 200;
 
-// ---------------------------------------------------------------------------
-// Self-verification: re-read the artifact and compare byte-for-byte
-// ---------------------------------------------------------------------------
-
-function verifyEntry(text: string): void {
-  const onDisk = readFileSync(OUTPUT_PATH);
-  const expected = Buffer.from(text, "utf8");
-  if (!onDisk.equals(expected)) {
+/**
+ * Check the joke before it is allowed near the output file. An empty,
+ * over-long, multi-line, or whitespace-only joke would be rejected or
+ * read as a blank entry, so each failure names the problem and throws.
+ */
+function validateLine(line: string): void {
+  if (line.length === 0) {
+    throw new Error("Excuse must not be empty.");
+  }
+  if (line.length > MAX_LINE_LENGTH) {
     throw new Error(
-      `verify: /output/entry.txt (${onDisk.length} bytes) does not match the entry line (${expected.length} bytes)`,
+      `Excuse is ${line.length} characters, over the ${MAX_LINE_LENGTH}-character limit.`,
     );
   }
-  const reread = onDisk.toString("utf8");
-  validateEntry(reread);
+  if (line.trim().length === 0) {
+    throw new Error("Excuse must not be only whitespace.");
+  }
+  if (line.includes("\n") || line.includes("\r")) {
+    throw new Error("Excuse must be a single line with no line breaks.");
+  }
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+/**
+ * Read the written file back and confirm it matches the joke exactly.
+ * This catches a stray newline, a truncated write, or an encoding
+ * surprise that a "did the write throw?" check alone would miss.
+ */
+function verifyWrittenFile(path: string, expected: string): void {
+  const actual = readFileSync(path, "utf8");
+  if (actual !== expected) {
+    throw new Error(
+      `Verification failed: ${path} does not match the excuse ` +
+        `(wrote ${expected.length} chars, read back ${actual.length} chars).`,
+    );
+  }
+}
 
 function main(): void {
-  validateEntry(ENTRY_LINE);
-  writeEntry(ENTRY_LINE);
-  verifyEntry(ENTRY_LINE);
-  console.log(
-    `wrote ${OUTPUT_PATH}: ${codePointLength(ENTRY_LINE)} chars, ${Buffer.byteLength(ENTRY_LINE, "utf8")} bytes`,
-  );
+  // Fail fast on a bad constant before touching the filesystem.
+  validateLine(EXCUSE);
+
+  // The output directory may not exist on a fresh machine.
+  mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
+
+  // Write the raw string as-is: no newline appended, no formatting.
+  writeFileSync(OUTPUT_PATH, EXCUSE, "utf8");
+
+  // Prove the file on disk is exactly the joke, then report success.
+  verifyWrittenFile(OUTPUT_PATH, EXCUSE);
+  console.log(`Wrote ${EXCUSE.length}-character entry to ${OUTPUT_PATH}`);
 }
 
 main();
